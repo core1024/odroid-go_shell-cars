@@ -1,0 +1,56 @@
+name: Build firmware
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SKETCH: odroid_go_shell_car
+  ESP32_CORE: "1.0.6"      # ESP-IDF 3.3, matches the ODROID-GO loader
+  NIMBLE_VERSION: "1.4.3"
+  ESP32_INDEX: https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
+  MKFW_COMMIT: 3a9310f13be7a3d3d8f0d87050077c4801a685af
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pyserial (needed by esptool in core 1.0.6)
+        run: pip install pyserial
+
+      - uses: arduino/setup-arduino-cli@v2
+
+      - name: Install core and library
+        run: |
+          arduino-cli core update-index --additional-urls "$ESP32_INDEX"
+          arduino-cli core install "esp32:esp32@$ESP32_CORE" --additional-urls "$ESP32_INDEX"
+          arduino-cli lib update-index
+          arduino-cli lib install "NimBLE-Arduino@$NIMBLE_VERSION"
+
+      - name: Compile
+        run: |
+          arduino-cli compile --fqbn esp32:esp32:odroid_esp32 \
+            --output-dir build "$SKETCH"
+
+      - name: Package .fw
+        run: |
+          git clone https://github.com/ducalex/odroid-go-multi-firmware mkfw
+          git -C mkfw checkout "$MKFW_COMMIT"
+          python3 mkfw/tools/mkfw.py shell_car.fw "Shell RC Remote" tile.raw \
+            0 16 1048576 app "build/$SKETCH.ino.bin"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shell_car_firmware
+          path: shell_car.fw
+          if-no-files-found: error
